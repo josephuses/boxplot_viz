@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Master Boxplot Explorer</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f8f9fa; color: #333; display: flex; flex-direction: column; align-items: center; padding: 20px; margin: 0; }
+        
+        /* Layout */
+        .main-wrapper { max-width: 900px; width: 100%; }
+        
+        /* Context Section */
+        .context-panel {
+            background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); margin-bottom: 20px;
+            border-left: 5px solid #3498db;
+        }
+        .context-title { font-weight: bold; font-size: 1.1em; color: #2c3e50; margin-bottom: 8px; display: block; }
+        .context-text { font-size: 0.95em; line-height: 1.5; color: #555; margin: 0; }
+        .highlight { color: #d35400; font-weight: bold; }
+
+        /* Visualization Card */
+        .viz-card {
+            background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        }
+
+        /* Controls */
+        .controls { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        button {
+            background: #34495e; color: white; border: none; padding: 10px 20px; border-radius: 4px;
+            font-weight: 600; cursor: pointer; transition: background 0.2s;
+        }
+        button:hover { background: #2c3e50; }
+
+        /* Stats Grid */
+        .stats-grid {
+            display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px;
+            background: #f1f3f5; padding: 15px; border-radius: 6px; margin-bottom: 20px;
+        }
+        .stat-box { text-align: center; }
+        .stat-label { font-size: 0.7em; text-transform: uppercase; color: #7f8c8d; font-weight: bold; display: block; margin-bottom: 4px;}
+        .stat-val { font-size: 1.1em; font-weight: bold; color: #2c3e50; }
+        
+        /* Special Colors for Stats */
+        .val-mean { color: #3498db; } /* Blue */
+        .val-median { color: #c0392b; } /* Red */
+        .val-fence { color: #e67e22; } /* Orange */
+
+        /* SVG Elements */
+        .box { fill: #ecf0f1; stroke: #333; stroke-width: 2px; }
+        .median-line { stroke: #c0392b; stroke-width: 3px; pointer-events: none; }
+        .mean-dot { fill: #3498db; stroke: #fff; stroke-width: 2px; pointer-events: none; }
+        
+        .whisker-line { stroke: #333; stroke-width: 2px; }
+        .whisker-cap { stroke: #333; stroke-width: 2px; }
+        
+        .fence-line { stroke: #e67e22; stroke-width: 2px; stroke-dasharray: 6,4; opacity: 0.6; pointer-events: none; }
+        .fence-label { fill: #e67e22; font-size: 11px; font-weight: bold; opacity: 0.8; }
+
+        .point {
+            fill: #34495e; stroke: white; stroke-width: 2px; cursor: ew-resize;
+            transition: fill 0.2s;
+        }
+        .point:hover { fill: #2c3e50; r: 8; }
+        .point.active { fill: #2c3e50; stroke: #000; r: 9; }
+        .point.outlier { fill: #e74c3c; opacity: 1; }
+
+        /* Tooltip */
+        #tooltip {
+            position: absolute; opacity: 0; background: rgba(0, 0, 0, 0.9); color: white;
+            padding: 8px 12px; border-radius: 4px; font-size: 13px; pointer-events: none;
+            transform: translate(-50%, -120%); z-index: 100; box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            white-space: pre-line;
+            line-height: 1.4;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="main-wrapper">
+        
+        <div class="context-panel">
+            <span class="context-title">Understanding Boxplots: Robust vs. Sensitive Measures</span>
+            <p class="context-text">
+                <strong>Goal:</strong> Drag the dots to create outliers. Watch how the <span style="color:#3498db; font-weight:bold;">Mean (Blue Diamond)</span> gets pulled toward the outlier, while the <span style="color:#c0392b; font-weight:bold;">Median (Red Line)</span> stays relatively stable.
+                <br><br>
+                <strong>The Fences (Orange Dashed Lines):</strong> These act as the "limit" for normal data. Any point outside these lines is officially an <span class="highlight">Outlier</span>.
+                <br><em>Formula: Lower Fence = Q1 - 1.5×IQR | Upper Fence = Q3 + 1.5×IQR</em>
+            </p>
+        </div>
+
+        <div class="viz-card">
+            
+            <div class="controls">
+                <h3 style="margin:0; color:#2c3e50;">Interactive Playground</h3>
+                <button onclick="generateRandomData()">Reset / New Random Data</button>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-box"><span class="stat-label">Min</span><span id="val_min" class="stat-val">--</span></div>
+                <div class="stat-box"><span class="stat-label" style="color:#e67e22">Low Fence</span><span id="val_lf" class="stat-val val-fence">--</span></div>
+                <div class="stat-box"><span class="stat-label">Q1</span><span id="val_q1" class="stat-val">--</span></div>
+                <div class="stat-box"><span class="stat-label" style="color:#c0392b">Median</span><span id="val_med" class="stat-val val-median">--</span></div>
+                <div class="stat-box"><span class="stat-label" style="color:#3498db">Mean</span><span id="val_mean" class="stat-val val-mean">--</span></div>
+                <div class="stat-box"><span class="stat-label">Q3</span><span id="val_q3" class="stat-val">--</span></div>
+                <div class="stat-box"><span class="stat-label" style="color:#e67e22">High Fence</span><span id="val_uf" class="stat-val val-fence">--</span></div>
+                <div class="stat-box"><span class="stat-label">Max</span><span id="val_max" class="stat-val">--</span></div>
+            </div>
+
+            <div id="viz"></div>
+        </div>
+    </div>
+
+    <div id="tooltip"></div>
+
+<script>
+    // --- Config ---
+    const margin = {top: 40, right: 40, bottom: 50, left: 40};
+    const width = 860 - margin.left - margin.right;
+    const height = 400 - margin.top - margin.bottom;
+    const centerY = 120; 
+    const boxHeight = 100;
+    
+    // State
+    let dataset = [];
+
+    // --- Setup SVG ---
+    const svg = d3.select("#viz").append("svg")
+        .attr("viewBox", `0 0 ${width + margin.left + margin.right} ${height + margin.top + margin.bottom}`)
+        .append("g")
+        .attr("transform", `translate(${margin.left},${margin.top})`);
+
+    // Scales
+    const x = d3.scaleLinear().range([0, width]);
+    const xAxisGroup = svg.append("g").attr("transform", `translate(0, ${height})`);
+    
+    // X Label
+    svg.append("text")
+        .attr("x", width/2).attr("y", height + 40).attr("text-anchor", "middle")
+        .style("fill","#7f8c8d").style("font-size","14px").style("font-weight","600")
+        .text("Quantitative Variable Value");
+
+    // Tooltip
+    const tooltip = d3.select("#tooltip");
+
+    // --- Element Groups (Order matters for layering) ---
+    const gFences = svg.append("g");
+    const gBox = svg.append("g");
+    const gStats = svg.append("g"); // Median line, Mean dot
+    const gPoints = svg.append("g");
+
+    // Initialize Static Visual Elements
+    const elRangeLine = gBox.append("line").attr("class", "whisker-line");
+    const elBox = gBox.append("rect").attr("class", "box");
+    const elMedian = gStats.append("line").attr("class", "median-line");
+    
+    // Mean is a diamond shape
+    const elMean = gStats.append("path")
+        .attr("d", d3.symbol().type(d3.symbolDiamond).size(150)) 
+        .attr("class", "mean-dot");
+
+    const elWhiskerL = gBox.append("line").attr("class", "whisker-cap");
+    const elWhiskerR = gBox.append("line").attr("class", "whisker-cap");
+    
+    const elFenceL = gFences.append("line").attr("class", "fence-line");
+    const elFenceR = gFences.append("line").attr("class", "fence-line");
+    const elFenceTxtL = gFences.append("text").attr("class", "fence-label").attr("text-anchor", "middle").text("Lower Fence");
+    const elFenceTxtR = gFences.append("text").attr("class", "fence-label").attr("text-anchor", "middle").text("Upper Fence");
+
+
+    // --- Core Logic ---
+
+    function generateRandomData() {
+        const n = 25; 
+        dataset = [];
+        // Generate Normal Dist (Mean=50, SD=15)
+        for(let i=0; i<n; i++) {
+            let val = d3.randomNormal(50, 15)(); 
+            dataset.push({ id: i, value: val, jitter: (Math.random() - 0.5) * 60 });
+        }
+        update();
+    }
+
+    function update() {
+        // 1. Calculate Statistics
+        const values = dataset.map(d => d.value).sort(d3.ascending);
+        
+        const min = values[0];
+        const max = values[values.length - 1];
+        const q1 = d3.quantile(values, 0.25);
+        const median = d3.quantile(values, 0.50);
+        const q3 = d3.quantile(values, 0.75);
+        const iqr = q3 - q1;
+        const mean = d3.mean(values);
+
+        const lowerFence = q1 - 1.5 * iqr;
+        const upperFence = q3 + 1.5 * iqr;
+
+        // Whiskers: min/max *inside* fences
+        const inside = values.filter(v => v >= lowerFence && v <= upperFence);
+        const lowerWhisker = inside.length ? d3.min(inside) : q1; 
+        const upperWhisker = inside.length ? d3.max(inside) : q3;
+
+        // 2. Update Stats Dashboard
+        const fmt = d3.format(".1f");
+        document.getElementById('val_min').innerText = fmt(min);
+        document.getElementById('val_lf').innerText = fmt(lowerFence);
+        document.getElementById('val_q1').innerText = fmt(q1);
+        document.getElementById('val_med').innerText = fmt(median);
+        document.getElementById('val_mean').innerText = fmt(mean);
+        document.getElementById('val_q3').innerText = fmt(q3);
+        document.getElementById('val_uf').innerText = fmt(upperFence);
+        document.getElementById('val_max').innerText = fmt(max);
+
+        // 3. Update Scale
+        // Ensure fences and points fit on screen
+        const globalMin = Math.min(min, lowerFence);
+        const globalMax = Math.max(max, upperFence);
+        x.domain([globalMin - 10, globalMax + 10]);
+        xAxisGroup.call(d3.axisBottom(x));
+
+        // 4. Draw Boxplot Elements
+        
+        // Box
+        elBox.attr("x", x(q1))
+            .attr("y", centerY - boxHeight/2)
+            .attr("width", Math.max(0, x(q3) - x(q1)))
+            .attr("height", boxHeight)
+            .on("mouseover", (e) => showTooltip(e, `<strong>The Box (IQR)</strong>\nQ1: ${fmt(q1)}\nMedian: ${fmt(median)}\nQ3: ${fmt(q3)}\nIQR: ${fmt(iqr)}`))
+            .on("mouseout", hideTooltip);
+
+        // Median Line
+        elMedian
+            .attr("x1", x(median)).attr("x2", x(median))
+            .attr("y1", centerY - boxHeight/2).attr("y2", centerY + boxHeight/2);
+
+        // Mean Dot (Diamond)
+        elMean.attr("transform", `translate(${x(mean)}, ${centerY})`);
+
+        // Whisker Line (Horizontal)
+        elRangeLine
+            .attr("x1", x(lowerWhisker)).attr("x2", x(upperWhisker))
+            .attr("y1", centerY).attr("y2", centerY);
+
+        // Whisker Caps (Vertical)
+        elWhiskerL
+            .attr("x1", x(lowerWhisker)).attr("x2", x(lowerWhisker))
+            .attr("y1", centerY - 20).attr("y2", centerY + 20)
+            .on("mouseover", (e) => showTooltip(e, `<strong>Lower Whisker</strong>\n(Min value inside fence)\nValue: ${fmt(lowerWhisker)}`))
+            .on("mouseout", hideTooltip);
+
+        elWhiskerR
+            .attr("x1", x(upperWhisker)).attr("x2", x(upperWhisker))
+            .attr("y1", centerY - 20).attr("y2", centerY + 20)
+            .on("mouseover", (e) => showTooltip(e, `<strong>Upper Whisker</strong>\n(Max value inside fence)\nValue: ${fmt(upperWhisker)}`))
+            .on("mouseout", hideTooltip);
+
+        // Fences
+        elFenceL.attr("x1", x(lowerFence)).attr("x2", x(lowerFence)).attr("y1", centerY - 70).attr("y2", centerY + 70);
+        elFenceR.attr("x1", x(upperFence)).attr("x2", x(upperFence)).attr("y1", centerY - 70).attr("y2", centerY + 70);
+        
+        elFenceTxtL.attr("x", x(lowerFence)).attr("y", centerY - 75);
+        elFenceTxtR.attr("x", x(upperFence)).attr("y", centerY - 75);
+
+        // 5. Update Points
+        const circles = gPoints.selectAll(".point").data(dataset, d => d.id);
+
+        circles.enter().append("circle")
+            .attr("class", "point")
+            .attr("r", 6)
+            .call(drag)
+            .merge(circles)
+            .attr("cx", d => x(d.value))
+            .attr("cy", d => centerY + d.jitter)
+            .classed("outlier", d => d.value < lowerFence || d.value > upperFence)
+            .on("mouseover", function(event, d) {
+                if(!d3.select(this).classed("active")) d3.select(this).attr("r", 9);
+                showTooltip(event, `Value: ${fmt(d.value)}`);
+            })
+            .on("mouseout", function() {
+                if(!d3.select(this).classed("active")) d3.select(this).attr("r", 6);
+                hideTooltip();
+            });
+
+        circles.exit().remove();
+    }
+
+    // --- Drag Behavior ---
+    const drag = d3.drag()
+        .on("start", function(event, d) {
+            d3.select(this).classed("active", true).attr("r", 9);
+            showTooltip(event, `Value: ${d.value.toFixed(1)}`);
+        })
+        .on("drag", function(event, d) {
+            const newVal = x.invert(event.x);
+            d.value = newVal;
+            showTooltip(event, `Value: ${d.value.toFixed(1)}`);
+            update();
+        })
+        .on("end", function(event, d) {
+            d3.select(this).classed("active", false).attr("r", 6);
+            hideTooltip();
+        });
+
+    function showTooltip(event, text) {
+        tooltip.style("opacity", 1).html(text)
+            .style("left", (event.pageX) + "px")
+            .style("top", (event.pageY - 10) + "px");
+    }
+    function hideTooltip() { tooltip.style("opacity", 0); }
+
+    // Initialize
+    generateRandomData();
+
+</script>
+</body>
+</html>
